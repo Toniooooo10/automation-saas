@@ -42,6 +42,39 @@ class Settings(BaseSettings):
     MAX_CART_AGE_DAYS: int = 7
     WORKER_POLL_SECONDS: int = 60
 
+    # ---------- Store details used in emails ----------
+    STORE_URL: str = "https://example.com"
+    STORE_TIMEZONE: str = "America/Toronto"
+    BRAND_COLOR: str = "#8a6a5c"
+    # Name used to sign emails ("- Maria, owner").
+    OWNER_NAME: str = ""
+    # Where the daily sales summary goes. Empty disables it.
+    OWNER_EMAIL: str = ""
+    REVIEW_URL: str = ""
+    SIZE_GUIDE_URL: str = ""
+    CROSS_SELL_URL: str = ""
+    NEW_ARRIVALS_URL: str = ""
+
+    # ---------- Flows ----------
+    WELCOME_DISCOUNT_CODE: str = ""
+    WINBACK_DISCOUNT_CODE: str = ""
+    # A customer is "lapsed" this many days after their last order.
+    WINBACK_DAYS: int = 120
+    VIP_SPEND_THRESHOLD: float = 500
+    # An order is credited to an email if placed within this many days of clicking it.
+    ATTRIBUTION_DAYS: int = 5
+    # Minimum hours between two marketing emails to the same customer.
+    FREQUENCY_CAP_HOURS: int = 20
+    # Marketing emails are held outside these local hours (24h clock).
+    SEND_WINDOW_START_HOUR: int = 8
+    SEND_WINDOW_END_HOUR: int = 21
+    # Local hour after which the daily summary for yesterday is sent.
+    DAILY_SUMMARY_HOUR: int = 7
+
+    # ---------- Demo ----------
+    # Portfolio demo: fake data, a "try the demo" login, simulate buttons, and no real email ever sent.
+    DEMO_MODE: bool = False
+
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT.lower() == "production"
@@ -60,14 +93,15 @@ class Settings(BaseSettings):
 
     def production_problems(self) -> list[str]:
         problems = []
+        demo = self.DEMO_MODE
         if len(self.SECRET_KEY) < 32:
             problems.append("SECRET_KEY must be at least 32 characters")
         if len(self.ADMIN_PASSWORD) < 12:
             problems.append("ADMIN_PASSWORD must be at least 12 characters")
-        if not self.webhook_secret:
+        if not demo and not self.webhook_secret:
             problems.append("SHOPIFY_WEBHOOK_SECRET (or SHOPIFY_API_SECRET) is required")
         for name in ("SENDGRID_API_KEY", "FROM_EMAIL", "BUSINESS_ADDRESS"):
-            if not getattr(self, name):
+            if not demo and not getattr(self, name):
                 problems.append(f"{name} is required")
         if not self.PUBLIC_API_URL.startswith("https://"):
             problems.append("PUBLIC_API_URL must use https://")

@@ -1,6 +1,10 @@
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Safe defaults: production checks on, and X-Forwarded-For is trusted only from localhost.
+# Behind a reverse proxy, set FORWARDED_ALLOW_IPS to the proxy's address so the login
+# rate limit sees real client IPs (a spoofable "*" would let attackers dodge it).
+ENV ENVIRONMENT=production FORWARDED_ALLOW_IPS=127.0.0.1
 WORKDIR /app
 
 COPY requirements.txt .
@@ -15,4 +19,4 @@ USER appuser
 
 EXPOSE 8000
 # The API runs migrations on start; the worker service overrides this command.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"]

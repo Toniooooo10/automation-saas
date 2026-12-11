@@ -10,7 +10,7 @@ from collections import defaultdict, deque
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .config import settings
+from app.core.config import settings
 
 
 def _b64(raw: bytes) -> str:
@@ -48,6 +48,7 @@ def unsign(token: str, purpose: str) -> dict | None:
 
 
 # ---------- Dashboard auth ----------
+
 
 def create_session_token() -> str:
     return sign({"sub": "admin", "exp": int(time.time()) + settings.SESSION_HOURS * 3600}, "session")
@@ -87,7 +88,13 @@ class LoginRateLimiter:
         return q
 
     def blocked(self, key: str) -> bool:
-        return len(self._prune(key)) >= self.max_failures
+        if key not in self._failures:
+            return False
+        q = self._prune(key)
+        if not q:
+            del self._failures[key]
+            return False
+        return len(q) >= self.max_failures
 
     def fail(self, key: str) -> None:
         self._prune(key).append(time.time())
@@ -100,6 +107,7 @@ login_limiter = LoginRateLimiter()
 
 
 # ---------- Shopify ----------
+
 
 def verify_shopify_hmac(raw_body: bytes, header_value: str | None) -> bool:
     secret = settings.webhook_secret

@@ -5,9 +5,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from .config import settings
-from .database import engine
-from .routers import auth, dashboard, dev, tracking, webhooks
+from app.core.config import settings
+from app.core.database import engine
+from app.routers import auth, dashboard, demo, dev, flows, tracking, webhooks
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -30,6 +30,15 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 
 @app.exception_handler(Exception)
@@ -56,7 +65,10 @@ def health_check():
 
 app.include_router(auth.router)
 app.include_router(dashboard.router)
+app.include_router(flows.router)
 app.include_router(webhooks.router)
 app.include_router(tracking.router)
 if not settings.is_production:
     app.include_router(dev.router)
+if settings.DEMO_MODE:
+    app.include_router(demo.router)

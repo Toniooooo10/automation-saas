@@ -1,10 +1,11 @@
 from datetime import timedelta
 
 from app import worker
-from app.database import as_utc, utcnow
-from app.emails import build_email
+from app.core.database import as_utc, utcnow
+from app.core.security import sign
+from app.messaging import emails
+from app.messaging.emails import build_email
 from app.models import AbandonedCart, Customer, EmailCampaign
-from app.security import sign
 
 from .conftest import shopify_post
 
@@ -41,6 +42,7 @@ def order(token="tok_1", total="129.99", email="jane@example.com"):
 
 # ---------- webhooks ----------
 
+
 def test_webhook_rejects_bad_signature(client, db):
     resp = shopify_post(client, "checkouts/create", checkout(), secret="wrong")
     assert resp.status_code == 401
@@ -50,6 +52,20 @@ def test_webhook_rejects_bad_signature(client, db):
 def test_webhook_rejects_missing_signature(client):
     resp = client.post("/api/webhooks/shopify/checkouts/create", json=checkout())
     assert resp.status_code == 401
+
+
+def test_webhook_rejects_oversized_body(client, db):
+    payload = checkout()
+    payload["note"] = "x" * 1_100_000
+    resp = shopify_post(client, "checkouts/create", payload)
+    assert resp.status_code == 413
+    assert db.query(AbandonedCart).count() == 0
+
+
+def test_security_headers_on_api_responses(client):
+    resp = client.get("/")
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert resp.headers["X-Frame-Options"] == "DENY"
 
 
 def test_guest_checkout_without_customer_object(client, db):
@@ -88,6 +104,7 @@ def test_first_email_waits_for_delay(client, db, sent_emails):
 
 # ---------- worker + recovery ----------
 
+
 def test_full_recovery_flow(client, db, sent_emails, auth_headers):
     shopify_post(client, "checkouts/create", checkout(hours_ago=2))
 
@@ -107,7 +124,7 @@ def test_full_recovery_flow(client, db, sent_emails, auth_headers):
     assert worker.run_once() == 0
 
     resp = shopify_post(client, "orders/create", order(total="119.99"))
-    assert resp.json()["recovered"] is True
+    assert resp.json()["attributed_flow"] == "abandoned_cart"
 
     db.expire_all()
     cart = db.query(AbandonedCart).one()
@@ -168,10 +185,10 @@ def test_old_carts_are_never_emailed(client, db, sent_emails):
 
 
 def test_failed_send_is_recorded(client, db, monkeypatch):
-    def boom(email, campaign_id):
+    def boom(email, campaign_id=None):
         raise RuntimeError("SendGrid 401: bad key")
 
-    monkeypatch.setattr(worker, "send_email", boom)
+    monkeypatch.setattr(emails, "send_email", boom)
     shopify_post(client, "checkouts/create", checkout(hours_ago=2))
     assert worker.run_once() == 1
     campaign = db.query(EmailCampaign).one()
@@ -179,6 +196,7 @@ def test_failed_send_is_recorded(client, db, monkeypatch):
 
 
 # ---------- unsubscribe + tracking ----------
+
 
 def test_unsubscribe_stops_emails(client, db, sent_emails):
     shopify_post(client, "checkouts/create", checkout(hours_ago=2))
@@ -243,6 +261,7 @@ def test_email_content_is_compliant_and_escaped(client, db):
 
 # ---------- auth ----------
 
+
 def test_dashboard_requires_auth(client):
     for path in ("/api/customers", "/api/abandoned-carts", "/api/stats"):
         assert client.get(path).status_code == 401
@@ -274,6 +293,7 @@ def test_health(client):
 
 
 # ---------- GDPR ----------
+
 
 def test_customer_redact(client, db):
     shopify_post(client, "checkouts/create", checkout(hours_ago=2))

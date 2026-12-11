@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
-from ..database import Base
+from app.core.database import Base, utcnow
 
 
 class AbandonedCart(Base):
@@ -44,32 +44,38 @@ class AbandonedCart(Base):
     recovered = Column(Boolean, nullable=False, default=False, server_default=false())
     recovered_at = Column(DateTime(timezone=True), nullable=True)
     recovered_amount = Column(Numeric(10, 2), nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    created_at = Column(DateTime(timezone=True), default=utcnow, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     customer = relationship("Customer")
-    campaigns = relationship(
-        "EmailCampaign", back_populates="cart", order_by="EmailCampaign.email_sequence_number"
-    )
+    campaigns = relationship("EmailCampaign", back_populates="cart", order_by="EmailCampaign.email_sequence_number")
 
 
 class EmailCampaign(Base):
-    """One email sent (or attempted) for a cart."""
+    """One email sent (or attempted) to a customer by any flow."""
 
     __tablename__ = "email_campaigns"
 
     id = Column(Integer, primary_key=True, index=True)
-    abandoned_cart_id = Column(Integer, ForeignKey("abandoned_carts.id"), index=True)
+    flow_key = Column(String(50), nullable=False, default="abandoned_cart", server_default="abandoned_cart", index=True)
+    abandoned_cart_id = Column(Integer, ForeignKey("abandoned_carts.id"), nullable=True, index=True)
+    enrollment_id = Column(Integer, ForeignKey("flow_enrollments.id"), nullable=True, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True, index=True)
     email_sequence_number = Column(Integer)
+    subject = Column(String(255), nullable=True)
+    # Where the email's button leads (click tracking redirects here).
+    cta_url = Column(String, nullable=True)
     # sending | sent | failed
     status = Column(String(20), nullable=False, default="sending", server_default="sending")
     error = Column(Text, nullable=True)
-    sent_at = Column(DateTime(timezone=True))
+    sent_at = Column(DateTime(timezone=True), index=True)
     opened = Column(Boolean, default=False)
     opened_at = Column(DateTime(timezone=True), nullable=True)
     clicked = Column(Boolean, default=False)
     clicked_at = Column(DateTime(timezone=True), nullable=True)
     converted = Column(Boolean, default=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    created_at = Column(DateTime(timezone=True), default=utcnow, server_default=func.now())
 
     cart = relationship("AbandonedCart", back_populates="campaigns")
+    customer = relationship("Customer")
+    enrollment = relationship("FlowEnrollment", back_populates="campaigns")

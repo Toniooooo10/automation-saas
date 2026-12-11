@@ -22,16 +22,19 @@ os.environ.update(
         "EMAIL_DELAYS_HOURS": "1,24,72",
         "FINAL_EMAIL_DISCOUNT_CODE": "",
         "MAX_CART_AGE_DAYS": "7",
+        "STORE_TIMEZONE": "America/Toronto",
+        "OWNER_EMAIL": "",
+        "DEMO_MODE": "false",
     }
 )
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import emails, worker  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.security import login_limiter  # noqa: E402
 from app.main import app  # noqa: E402
-from app.security import login_limiter  # noqa: E402
+from app.messaging import emails  # noqa: E402
 
 WEBHOOK_SECRET = "shpss_test"
 
@@ -75,10 +78,10 @@ def sent_emails(monkeypatch):
     """Capture emails instead of sending them."""
     outbox = []
 
-    def fake_send(email, campaign_id):
+    def fake_send(email, campaign_id=None):
         outbox.append(email)
 
-    monkeypatch.setattr(worker, "send_email", fake_send)
+    monkeypatch.setattr(emails, "send_email", fake_send)
     return outbox
 
 

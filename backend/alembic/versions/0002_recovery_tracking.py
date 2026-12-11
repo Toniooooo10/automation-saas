@@ -4,7 +4,9 @@ Revision ID: 0002_recovery_tracking
 Revises: 0001_baseline
 Create Date: 2026-12-11
 """
+
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "0002_recovery_tracking"
@@ -55,16 +57,12 @@ def upgrade() -> None:
     op.add_column("abandoned_carts", sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True))
     op.execute("UPDATE abandoned_carts SET recovered = false WHERE recovered IS NULL")
     op.alter_column("abandoned_carts", "recovered", nullable=False, server_default=sa.false())
-    op.execute(
-        "UPDATE abandoned_carts c SET email = cu.email FROM customers cu WHERE cu.id = c.customer_id"
-    )
+    op.execute("UPDATE abandoned_carts c SET email = cu.email FROM customers cu WHERE cu.id = c.customer_id")
     op.create_index("ix_abandoned_carts_email", "abandoned_carts", ["email"])
     op.create_index("ix_abandoned_carts_next_email_at", "abandoned_carts", ["next_email_at"])
 
     # email_campaigns
-    op.add_column(
-        "email_campaigns", sa.Column("status", sa.String(20), nullable=False, server_default="sending")
-    )
+    op.add_column("email_campaigns", sa.Column("status", sa.String(20), nullable=False, server_default="sending"))
     op.execute("UPDATE email_campaigns SET status = 'sent' WHERE sent_at IS NOT NULL")
     op.add_column("email_campaigns", sa.Column("error", sa.Text(), nullable=True))
     op.add_column("email_campaigns", sa.Column("opened_at", sa.DateTime(timezone=True), nullable=True))
@@ -104,6 +102,4 @@ def downgrade() -> None:
 
     for table, cols in TIMESTAMP_COLUMNS.items():
         for col in cols:
-            op.alter_column(
-                table, col, type_=sa.DateTime(), postgresql_using=f"{col} AT TIME ZONE 'UTC'"
-            )
+            op.alter_column(table, col, type_=sa.DateTime(), postgresql_using=f"{col} AT TIME ZONE 'UTC'")

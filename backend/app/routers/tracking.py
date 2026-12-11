@@ -7,10 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from ..config import settings
-from ..database import get_db, utcnow
-from ..models import Customer, EmailCampaign
-from ..security import unsign
+from app.core.config import settings
+from app.core.database import get_db, utcnow
+from app.core.security import unsign
+from app.models import Customer, EmailCampaign
 
 router = APIRouter(tags=["tracking"], include_in_schema=False)
 
@@ -21,7 +21,10 @@ _PIXEL = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBR
 def track_click(token: str, db: Session = Depends(get_db)):
     data = unsign(token, "click")
     campaign = db.get(EmailCampaign, data.get("c")) if data else None
-    if campaign is None or campaign.cart is None or not campaign.cart.checkout_url:
+    target = None
+    if campaign is not None:
+        target = campaign.cta_url or (campaign.cart.checkout_url if campaign.cart else None)
+    if not target:
         raise HTTPException(404, "Link not found")
     if not campaign.clicked:
         campaign.clicked = True
@@ -31,7 +34,7 @@ def track_click(token: str, db: Session = Depends(get_db)):
         campaign.opened_at = campaign.clicked_at
     db.commit()
     # Redirect target comes from our database, never from the URL, so this is not an open redirect.
-    return RedirectResponse(campaign.cart.checkout_url, status_code=302)
+    return RedirectResponse(target, status_code=302)
 
 
 @router.get("/t/o/{token}")
@@ -68,10 +71,10 @@ def unsubscribe_page(token: str, db: Session = Depends(get_db)):
     # GET only shows a button: mail scanners that prefetch links must not unsubscribe people.
     customer = _customer_from(token, db)
     if customer.unsubscribed:
-        return _page("Unsubscribed", "<p>You're unsubscribed. You won't get any more cart reminder emails.</p>")
+        return _page("Unsubscribed", "<p>You're unsubscribed. You won't get any more marketing emails from us.</p>")
     return _page(
         "Unsubscribe",
-        f"""<p>Stop receiving cart reminder emails at <strong>{html.escape(customer.email)}</strong>?</p>
+        f"""<p>Stop receiving marketing emails at <strong>{html.escape(customer.email)}</strong>?</p>
 <form method="post"><button type="submit" style="padding:10px 20px;font-size:16px">Unsubscribe</button></form>""",
     )
 
@@ -84,4 +87,4 @@ def unsubscribe(token: str, db: Session = Depends(get_db)):
         customer.unsubscribed = True
         customer.unsubscribed_at = utcnow()
         db.commit()
-    return _page("Unsubscribed", "<p>You're unsubscribed. You won't get any more cart reminder emails.</p>")
+    return _page("Unsubscribed", "<p>You're unsubscribed. You won't get any more marketing emails from us.</p>")

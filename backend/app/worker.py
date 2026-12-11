@@ -1,4 +1,5 @@
-"""Background worker: sends recovery emails when they come due.
+"""Background worker: sends abandoned-cart and flow emails when due, and runs periodic jobs
+(win-back, seasonal campaigns, daily summary).
 
 Run it as its own process alongside the API:
     python -m app.worker           # loop forever
@@ -14,14 +15,16 @@ import signal
 import time
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .config import settings
-from .database import SessionLocal, as_utc, utcnow
-from .emails import build_email, send_email
-from .models import AbandonedCart, EmailCampaign
-from .services import next_email_due
+from app.core.config import settings
+from app.core.database import SessionLocal, as_utc, utcnow
+from app.flows import engine, scans
+from app.flows.definitions import FLOWS
+from app.messaging import emails
+from app.models import AbandonedCart, EmailCampaign
+from app.shopify.ingest import next_email_due
 
 log = logging.getLogger("worker")
 
@@ -46,12 +49,7 @@ def _due_cart_ids(db: Session, now) -> list[int]:
 def process_cart(db: Session, cart_id: int) -> str:
     """Send the next email for one cart. Returns what happened (for logs/tests)."""
     now = utcnow()
-    cart = (
-        db.query(AbandonedCart)
-        .filter(AbandonedCart.id == cart_id)
-        .with_for_update(skip_locked=True)
-        .first()
-    )
+    cart = db.query(AbandonedCart).filter(AbandonedCart.id == cart_id).with_for_update(skip_locked=True).first()
     if cart is None:
         db.rollback()
         return "locked"
@@ -60,6 +58,10 @@ def process_cart(db: Session, cart_id: int) -> str:
         db.rollback()
         return "not_due"
 
+    if not engine.is_enabled(db, "abandoned_cart"):
+        cart.next_email_at = None
+        db.commit()
+        return "flow_disabled"
     customer = cart.customer
     if customer is None or customer.unsubscribed:
         cart.next_email_at = None
@@ -71,17 +73,26 @@ def process_cart(db: Session, cart_id: int) -> str:
         return "too_old"
 
     step = cart.sequence_step + 1
-    campaign = EmailCampaign(abandoned_cart_id=cart.id, email_sequence_number=step, status="sending")
+    campaign = EmailCampaign(
+        flow_key="abandoned_cart",
+        abandoned_cart_id=cart.id,
+        customer_id=customer.id,
+        email_sequence_number=step,
+        status="sending",
+        created_at=now,
+    )
     db.add(campaign)
+    db.flush()
+    email = emails.build_email(cart, campaign, step)
     cart.sequence_step = step
     cart.next_email_at = next_email_due(cart, step, now)
     # Commit before sending: if we crash mid-send, the email is not retried (never double-send).
     db.commit()
 
     try:
-        send_email(build_email(cart, campaign, step), campaign.id)
+        emails.send_email(email, campaign.id)
         campaign.status = "sent"
-        campaign.sent_at = utcnow()
+        campaign.sent_at = now
         result = "sent"
     except Exception as exc:  # noqa: BLE001 - record any delivery failure and move on
         log.exception("Failed to send email %s for cart %s", step, cart.id)
@@ -92,24 +103,35 @@ def process_cart(db: Session, cart_id: int) -> str:
     return result
 
 
-def run_once() -> int:
-    """Process every cart that is due. Returns the number of emails attempted."""
+def run_cart_emails() -> int:
+    """Process every abandoned cart that is due. Returns the number of emails attempted."""
     attempted = 0
+    seen: set[int] = set()
     with SessionLocal() as db:
         while True:
-            ids = _due_cart_ids(db, utcnow())
+            ids = [i for i in _due_cart_ids(db, utcnow()) if i not in seen]
             db.rollback()
             if not ids:
                 return attempted
+            seen.update(ids)
             progressed = False
             for cart_id in ids:
                 result = process_cart(db, cart_id)
                 if result in ("sent", "failed"):
                     attempted += 1
-                if result != "locked":
+                if result not in ("locked", "not_due"):
                     progressed = True
             if not progressed:
                 return attempted
+
+
+def run_once(force_scans: bool = False) -> int:
+    """One worker pass: cart emails, periodic jobs, then flow emails. Returns emails attempted."""
+    attempted = run_cart_emails()
+    with SessionLocal() as db:
+        scans.run_scans(db, force=force_scans)
+        attempted += engine.run_due_enrollments(db)
+    return attempted
 
 
 def main() -> None:
@@ -122,7 +144,7 @@ def main() -> None:
         raise SystemExit("Refusing to start:\n  - " + "\n  - ".join(problems))
 
     if args.once:
-        log.info("Processed %d email(s)", run_once())
+        log.info("Processed %d email(s)", run_once(force_scans=True))
         return
 
     stopping = False
@@ -133,9 +155,21 @@ def main() -> None:
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
-    log.info("Worker started; polling every %ss", settings.WORKER_POLL_SECONDS)
+    log.info("Worker started; flows: %s; polling every %ss", ", ".join(FLOWS), settings.WORKER_POLL_SECONDS)
+    live_demo = None
+    if settings.DEMO_MODE:
+        from app.demo.simulator import Simulator
+
+        live_demo = Simulator()
+        with SessionLocal() as db:
+            live_demo.last_campaign_id = db.query(func.max(EmailCampaign.id)).scalar() or 0
+        log.info("Demo mode: simulating live shopper traffic")
+
     while not stopping:
         try:
+            if live_demo is not None:
+                with SessionLocal() as db:
+                    live_demo.live_tick(db, settings.WORKER_POLL_SECONDS)
             count = run_once()
             if count:
                 log.info("Processed %d email(s)", count)

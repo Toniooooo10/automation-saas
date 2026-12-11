@@ -7,10 +7,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..config import settings
-from ..database import get_db, utcnow
-from ..security import require_admin
-from ..services import upsert_checkout
+from app.core.config import settings
+from app.core.database import get_db, utcnow
+from app.core.security import require_admin
+from app.shopify.ingest import upsert_checkout
 
 router = APIRouter(prefix="/api/dev", tags=["dev"], dependencies=[Depends(require_admin)])
 

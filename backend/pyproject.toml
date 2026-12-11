@@ -1,0 +1,23 @@
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = ["venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = [
+    "S101",  # assert is fine in tests
+    "S311",  # random is used for demo data, not security
+    "B008",  # FastAPI's Depends() in defaults is the intended pattern
+    "E501",  # the formatter wraps code; long lines left are email copy and inline styles
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "S107"]
+"alembic/versions/*" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

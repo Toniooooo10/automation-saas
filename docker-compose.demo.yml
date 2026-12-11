@@ -1,0 +1,68 @@
+# One-command portfolio demo: Postgres + API + worker + dashboard, with generated data.
+#   docker compose -f docker-compose.demo.yml up --build
+# Then open http://localhost:3000/login?demo=1
+# No real emails are ever sent in demo mode.
+
+x-demo-env: &demo-env
+  ENVIRONMENT: development
+  DEMO_MODE: "true"
+  DATABASE_URL: postgresql://demo:demo@db/demo
+  SECRET_KEY: demo-only-secret-key-change-me-0123456789
+  ADMIN_PASSWORD: demo-owner-password
+  PUBLIC_API_URL: http://localhost:8000
+  FRONTEND_ORIGINS: http://localhost:3000
+  STORE_NAME: "Willow & Lace"
+  STORE_URL: https://willowandlace.example.com
+  OWNER_NAME: Elena
+  OWNER_EMAIL: owner@example.com
+  BUSINESS_ADDRESS: 123 Example St, Toronto, ON
+  STORE_TIMEZONE: America/Toronto
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: demo
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d demo"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment: *demo-env
+    # Migrate, generate five months of demo history on first start (about 2 minutes), then serve.
+    command: ["sh", "-c", "alembic upgrade head && python -m app.demo.seed --if-empty && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 60
+      start_period: 240s
+
+  worker:
+    build: ./backend
+    environment:
+      <<: *demo-env
+      WORKER_POLL_SECONDS: "30"
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy

@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from ..config import settings
-from ..database import get_db, utcnow
-from ..models import AbandonedCart, Customer, EmailCampaign
-from ..schemas.cart import AbandonedCartResponse, CustomerResponse, StatsResponse
-from ..security import require_admin
+from app.analytics import segments
+from app.core.config import settings
+from app.core.database import get_db, utcnow
+from app.core.security import require_admin
+from app.models import AbandonedCart, Customer, EmailCampaign
+from app.schemas.dashboard import AbandonedCartResponse, CustomerResponse, StatsResponse
 
 router = APIRouter(prefix="/api", tags=["dashboard"], dependencies=[Depends(require_admin)])
 
@@ -36,6 +37,7 @@ def _cart_response(cart: AbandonedCart) -> AbandonedCartResponse:
         cart_items=cart.cart_items,
         abandoned_at=cart.abandoned_at,
         sequence_step=cart.sequence_step,
+        sequence_length=len(settings.email_delays),
         next_email_at=cart.next_email_at,
         completed_at=cart.completed_at,
         recovered=cart.recovered,
@@ -58,14 +60,34 @@ def list_abandoned_carts(limit: int = 200, db: Session = Depends(get_db)):
     return [_cart_response(c) for c in carts]
 
 
-@router.get("/customers", response_model=list[CustomerResponse])
-def list_customers(limit: int = 200, db: Session = Depends(get_db)):
-    return (
+@router.get("/customers")
+def list_customers(limit: int = 200, segment: str | None = None, db: Session = Depends(get_db)):
+    """Customers with their lifecycle and product segments, most valuable first."""
+    now = utcnow()
+    customers = (
         db.query(Customer)
-        .order_by(Customer.created_at.desc())
-        .limit(min(max(limit, 1), 1000))
+        .order_by(Customer.total_spent.desc().nulls_last(), Customer.created_at.desc())
+        .limit(5000 if segment else min(max(limit, 1), 1000))
         .all()
     )
+    titles = segments.titles_by_customer(db, [c.id for c in customers])
+    out = []
+    for c in customers:
+        life = segments.lifecycle(c, now)
+        products = segments.product_segments(titles.get(c.id, []))
+        if segment and segment != life and segment not in products:
+            continue
+        row = CustomerResponse.model_validate(c).model_dump()
+        row.update(
+            lifecycle=life, segments=products, last_order_at=c.last_order_at, accepts_marketing=c.accepts_marketing
+        )
+        out.append(row)
+    return out[: min(max(limit, 1), 1000)]
+
+
+@router.get("/segments")
+def get_segments(db: Session = Depends(get_db)):
+    return segments.segment_counts(db, utcnow())
 
 
 @router.get("/stats", response_model=StatsResponse)
@@ -95,9 +117,7 @@ def stats(db: Session = Depends(get_db)):
         )
         .scalar()
     )
-    latest_currency = (
-        db.query(AbandonedCart.currency).order_by(AbandonedCart.id.desc()).limit(1).scalar() or "CAD"
-    )
+    latest_currency = db.query(AbandonedCart.currency).order_by(AbandonedCart.id.desc()).limit(1).scalar() or "CAD"
     return StatsResponse(
         store_name=settings.STORE_NAME,
         carts_emailed=carts_emailed,

@@ -3,15 +3,6 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
-class LoginRequest(BaseModel):
-    password: str
-
-
-class LoginResponse(BaseModel):
-    token: str
-    expires_in: int
-
-
 class CartItem(BaseModel):
     title: str
     quantity: int
@@ -31,6 +22,7 @@ class AbandonedCartResponse(BaseModel):
     cart_items: list[CartItem] | None = None
     abandoned_at: datetime | None
     sequence_step: int
+    sequence_length: int
     next_email_at: datetime | None
     completed_at: datetime | None
     recovered: bool

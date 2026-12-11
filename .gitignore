@@ -16,3 +16,4 @@ test_imports.py
 .vscode/
 # Tests
 .pytest_cache/
+.ruff_cache/
