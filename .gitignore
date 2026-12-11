@@ -1,0 +1,16 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.env.local
+
+# Node / Next.js
+node_modules/
+.next/
+
+# Misc
+test_imports.py
+.vscode/
