@@ -1,0 +1,44 @@
+# Backend stack: Postgres + API + email worker.
+# Needs backend/.env (see backend/.env.example) and POSTGRES_PASSWORD in a top-level .env file.
+# The dashboard (frontend/) deploys separately, e.g. to Vercel.
+
+services:
+  db:
+    image: postgres:17
+    restart: always
+    environment:
+      POSTGRES_USER: saas_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: automation_saas
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas_user -d automation_saas"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: always
+    env_file: backend/.env
+    environment:
+      DATABASE_URL: postgresql://saas_user:${POSTGRES_PASSWORD}@db/automation_saas
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    build: ./backend
+    restart: always
+    command: ["python", "-m", "app.worker"]
+    env_file: backend/.env
+    environment:
+      DATABASE_URL: postgresql://saas_user:${POSTGRES_PASSWORD}@db/automation_saas
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  pg_data:
