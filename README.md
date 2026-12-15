@@ -153,3 +153,7 @@ To host the demo publicly, run the same stack with `DEMO_MODE=true`. Schedule `p
 ## Status and next steps
 
 This version runs one store per deployment. Next on the roadmap: multi-store support (Shopify OAuth install and per-store data), SMS through Twilio, back-in-stock alerts, and owner-editable email copy.
+
+## About this project
+
+I built this project myself and used Claude (Anthropic's AI assistant) to review, fix bugs and prepare the code for publishing on GitHub.
